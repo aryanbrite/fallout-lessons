@@ -8,11 +8,10 @@ hero:
 stdin:
   - Aryan
 starter: |
-  # 1. Finish the function so it returns a greeting.
+  # greet() should say hello to the name it is given.
   def greet(name):
-      return "Hello, " + name + "!"
+      return "Hello!"
 
-  # 2. Ask for a name, then print the greeting.
   name = input("What is your name? ")
   print(greet(name))
 solution: |
@@ -63,8 +62,9 @@ name = input("What is your name? ")
 
 ## Assignment
 
-1. Press [[Run]]. It already works. Read the output and find the two pieces: the prompt it printed, and the greeting.
-2. Break it on purpose: change `greet` so it returns `"Hello!"` with no name. Press [[Run]] again and watch the greeting lose the name.
-3. Put the name back. Then press [[Submit|gold]] to check both that `greet` works for any name and that the program prints the greeting it built.
+1. Press [[Run]]. Read the output and find the two pieces: the prompt it printed, and the greeting it came back with. The greeting has no name in it.
+2. Fix `greet` so it uses the name it is handed. `"Hello, " + name + "!"` is the whole fix.
+3. Press [[Run]] again and watch the name appear in the greeting.
+4. Press [[Submit|gold]]. One check tests `greet` on its own, with names that are not yours; the other checks what the program printed.
 
 > The checks call `greet` with names that are not yours. That is the point of a function: it has to work for input it has never seen.
