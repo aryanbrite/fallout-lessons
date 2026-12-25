@@ -47,7 +47,7 @@ public/
   js/frontmatter.js      the front matter parser (shared with the build)
   js/highlight.js        Python syntax highlighting for the editor
   vendor/marked.min.js   markdown renderer
-  assets/fonts/          Hells Bells, Comico, Outfit (from the Fallout repo)
+  assets/fonts/          Hells Bells and Outfit, both taken from the Fallout repo
 scripts/
   build.mjs              reads content/, validates, writes dist/
   serve.mjs              a static server for local preview
