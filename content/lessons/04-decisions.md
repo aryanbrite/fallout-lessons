@@ -1,5 +1,7 @@
 ---
 title: Decisions, and a fight
+unit: 4
+unitTitle: "Decisions"
 order: 4
 minutes: 15
 tags: [functions, conditionals]

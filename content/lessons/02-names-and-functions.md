@@ -1,5 +1,7 @@
 ---
 title: Names, input, and a function
+unit: 2
+unitTitle: "Names and input"
 order: 2
 minutes: 10
 tags: [basics, functions]

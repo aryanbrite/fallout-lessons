@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fallout Lessons</title>
-<meta name="description" content="A lesson player for Fallen's Python course. Lessons are markdown files; code runs in the browser.">
+<meta name="description" content="A lesson player where every lesson is a markdown file and Python runs in the browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Google+Sans:ital,opsz,wght@0,17..18,400..700;1,17..18,400..700&family=Outfit:wght@100..900&display=swap" rel="stylesheet">
@@ -12,10 +12,50 @@
 <script src="/vendor/marked.min.js"></script>
 </head>
 <body>
-<div class="app" id="app">
+
+<div class="wood" id="wood" hidden>
+  <div class="wood-sky" aria-hidden="true"></div>
+  <img class="wood-cloud c1" src="/assets/wood/clouds/1.webp" alt="" aria-hidden="true">
+  <img class="wood-cloud c2" src="/assets/wood/clouds/2.webp" alt="" aria-hidden="true">
+  <img class="wood-cloud c3" src="/assets/wood/clouds/3.webp" alt="" aria-hidden="true">
+  <img class="wood-cloud c4" src="/assets/wood/clouds/4.webp" alt="" aria-hidden="true">
+  <div class="wood-ground" aria-hidden="true"></div>
+  <div class="wood-grass" id="woodGrass" aria-hidden="true"></div>
+  <svg class="wood-path" id="woodPath" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+  <div class="wood-stumps" id="woodStumps"></div>
+
+  <header class="wood-head">
+    <div class="wood-card wood-brand-card">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 4h16M4 4v16M4 20h9"/><path d="M9 9h9M9 9v11"/>
+        </svg>
+      </span>
+      <div class="wood-brand-text">
+        <p class="wood-eyebrow">Fallout</p>
+        <h1 id="woodTitle">Lessons</h1>
+        <p class="wood-sub" id="woodSub"></p>
+      </div>
+    </div>
+    <div class="wood-card wood-progress-card">
+      <span class="wood-count" id="woodCount">0 of 0 units done</span>
+      <div class="progress"><span class="progress-fill" id="woodFill"></span></div>
+    </div>
+  </header>
+
+  <footer class="wood-foot">
+    <p class="wood-hint">Click a stump to open its unit. The ones further up the path stay locked until you finish the one before.</p>
+    <button class="btn btn-gold" id="woodContinue">
+      <span id="woodContinueLabel">Continue</span>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+  </footer>
+</div>
+
+<div class="app" id="app" hidden>
   <main class="pane lesson-pane">
     <header class="lesson-head">
-      <button class="brand" id="menuBtn" aria-label="All lessons" title="All lessons">
+      <button class="brand" id="woodBtn" aria-label="Back to the wood" title="Back to the wood">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 4h16M4 4v16M4 20h9"/><path d="M9 9h9M9 9v11"/>
@@ -127,17 +167,6 @@
     </button>
   </section>
 </div>
-
-<div class="drawer-scrim" id="drawerScrim" hidden></div>
-<aside class="drawer" id="drawer" hidden aria-label="Lessons">
-  <div class="drawer-head">
-    <p class="drawer-eyebrow">Course</p>
-    <h2 id="drawerCourse">Python</h2>
-    <p class="drawer-sub" id="drawerSub"></p>
-  </div>
-  <ol class="drawer-list" id="drawerList"></ol>
-  <p class="drawer-foot"><span id="drawerDone">0</span> of <span id="drawerTotal">0</span> done</p>
-</aside>
 
 <div class="toast" id="toast" hidden></div>
 

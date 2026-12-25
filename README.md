@@ -261,6 +261,81 @@ The gear in the code pane changes editor font size and tab width.
 
 ---
 
+## Inside the piko dashboard
+
+This player is built to live inside piko rather than beside it. `public/js/bridge.js` is the only place that knows the difference, and it has two adapters with the same shape:
+
+| | `local` (the demo) | `piko` (embedded) |
+| --- | --- | --- |
+| Progress | `localStorage` in this browser | piko's `LessonProgress` |
+| XP, level, streak | not awarded, not shown | piko's `XpEvent` and streak tables |
+| Submit on a code lesson | the lesson's own `checks` | piko's judge, through `/problems/<slug>/submit` |
+| Submissions page | nothing to list | piko's `Submission` rows |
+| Who moves the star | this page, from its own store | piko's `Enrollment.current_lesson` |
+
+### Embedding it
+
+Open the player with `?embed=1`. That drops the wood, the header and the outer frame, so it fills a dashboard panel, and it starts listening for its state:
+
+```js
+iframe.contentWindow.postMessage(
+  {
+    type: 'piko:init',
+    state: {
+      track: 'python',                    // track slug
+      csrfToken: '...',                   // piko's session CSRF token
+      completedLessons: ['print-and-run'],// lesson slugs this user has finished
+      currentLesson: 'names-and-functions',// the lesson to open
+      xp: 240, level: 4, streakDays: 6      // only for display; piko stays the source
+    }
+  },
+  origin
+);
+```
+
+The player answers with `{ type: 'piko:ready' }`, then after each pass:
+
+```js
+{ type: 'piko:lesson-complete', event: { trackSlug, unitSlug, lessonSlug, ok, source: 'piko' } }
+```
+
+and after a code submission `{ type: 'piko:submission', event: { problemSlug, payload } }`. The dashboard uses those to redraw the star and the HUD; it does not need to poll.
+
+If no state arrives within 1.8 seconds the player falls back to the `local` adapter, so the same build still works as a standalone demo.
+
+### The two writes, and nothing else
+
+Both come from piko's own routes, with the session cookie and `X-CSRF-Token`:
+
+- **`POST /learn/<track>/<unit>/<lesson>/complete`** for a reading or quiz lesson. Piko writes `LessonProgress`, awards XP through `progress.award_xp(reason='lesson', ref=lesson.id)`, touches the streak, and advances `Enrollment.current_lesson`. The player sends the form post and reads the redirect; it never computes XP.
+- **`POST /problems/<slug>/submit`** with `{ "language": "python", "source": "..." }` for a code lesson that has a `problem` in its front matter. Piko's judge runs the hidden tests and returns `{ submission_id, status, verdict }`, and that row is what the submissions page lists.
+
+A lesson is only marked done here after piko has recorded it. In the embedded player the lesson's own `checks` are a pre-check that says "this will probably pass", and the judge's verdict is the grade.
+
+### Front matter for the embed
+
+Two optional fields connect a lesson to piko; without them the player runs in local mode:
+
+```yaml
+track: python          # the track slug in piko
+problem: two-sum       # optional: the piko problem this lesson submits to
+```
+
+The unit's piko slug comes from `unitSlug`, or from the `unitTitle` slugified (`"Names and input"` → `names-and-input`).
+
+### What cannot work in a browser-only build
+
+Said plainly, because the demo cannot do these and should not pretend to:
+
+- XP, levels, streaks and streak freezes. They are server tables, awarded inside `award_xp`.
+- The submissions page, submission history, verdicts and per-test results.
+- Hidden tests, time limits and server-side judging. The browser build grades only with the checks written in the markdown.
+- Per-user progress across devices, and `Enrollment` state.
+- Access rules: `may_see`, unit prerequisites, classroom and plan gating.
+- Anti-cheat: source fingerprints, duplicate-submission caching, rate limits.
+
+---
+
 ## Deploy
 
 Vercel serves it as a plain static site; `vercel.json` sets the build command and the output folder, so a deploy is just the repo.

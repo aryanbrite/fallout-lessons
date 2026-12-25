@@ -1,5 +1,7 @@
 ---
 title: Lists and loops
+unit: 3
+unitTitle: "Lists and loops"
 order: 3
 minutes: 10
 tags: [basics, loops]

@@ -1,13 +1,36 @@
 import { parseLessonFile } from './frontmatter.js';
 import { highlightPython } from './highlight.js';
+import { createBridge, postToHost, readHostState } from './bridge.js';
 
 const STORE_KEY = 'fallout-lessons.v1';
 const RUN_TIMEOUT = 20000;
 const SUBMIT_TIMEOUT = 30000;
 
+const STUMPS = ['/assets/wood/stumps/stump-1.webp', '/assets/wood/stumps/stump-2.webp', '/assets/wood/stumps/stump-3.webp'];
+const STAR = '/assets/wood/stumps/star.webp';
+
+const GRASS = [
+  { i: 1, x: 3, y: 88, w: 34 }, { i: 3, x: 11, y: 76, w: 28 }, { i: 5, x: 6, y: 62, w: 24 },
+  { i: 7, x: 18, y: 52, w: 22 }, { i: 9, x: 2, y: 44, w: 20 }, { i: 11, x: 15, y: 34, w: 18 },
+  { i: 2, x: 92, y: 90, w: 36 }, { i: 4, x: 84, y: 78, w: 30 }, { i: 6, x: 95, y: 66, w: 26 },
+  { i: 8, x: 80, y: 56, w: 24 }, { i: 10, x: 93, y: 48, w: 20 }, { i: 1, x: 86, y: 38, w: 18 },
+  { i: 5, x: 48, y: 96, w: 30 }, { i: 8, x: 60, y: 84, w: 22 }, { i: 3, x: 40, y: 70, w: 20 },
+  { i: 10, x: 55, y: 40, w: 16 }, { i: 2, x: 70, y: 30, w: 16 }, { i: 6, x: 30, y: 24, w: 14 },
+];
+
 const $ = (id) => document.getElementById(id);
 
 const el = {
+  wood: $('wood'),
+  woodTitle: $('woodTitle'),
+  woodSub: $('woodSub'),
+  woodCount: $('woodCount'),
+  woodFill: $('woodFill'),
+  woodStumps: $('woodStumps'),
+  woodPath: $('woodPath'),
+  woodGrass: $('woodGrass'),
+  woodContinue: $('woodContinue'),
+  woodContinueLabel: $('woodContinueLabel'),
   app: $('app'),
   crumb: $('crumb'),
   lessonScroll: $('lessonScroll'),
@@ -30,14 +53,7 @@ const el = {
   revertBtn: $('revertBtn'),
   clearOutBtn: $('clearOutBtn'),
   nextBtn: $('nextBtn'),
-  menuBtn: $('menuBtn'),
-  drawer: $('drawer'),
-  drawerScrim: $('drawerScrim'),
-  drawerList: $('drawerList'),
-  drawerCourse: $('drawerCourse'),
-  drawerSub: $('drawerSub'),
-  drawerDone: $('drawerDone'),
-  drawerTotal: $('drawerTotal'),
+  woodBtn: $('woodBtn'),
   bookmarkBtn: $('bookmarkBtn'),
   shareBtn: $('shareBtn'),
   layoutBtn: $('layoutBtn'),
@@ -50,8 +66,15 @@ const el = {
   toast: $('toast'),
 };
 
+const params = new URLSearchParams(location.search);
+const EMBED = params.get('embed') === '1';
+
 const state = {
+  embed: EMBED,
+  bridge: null,
+  host: null,
   course: null,
+  units: [],
   lessons: [],
   current: 0,
   lesson: null,
@@ -62,6 +85,7 @@ const state = {
   timer: null,
   busy: false,
   solutionOpen: false,
+  layout: 'split',
 };
 
 let store = loadStore();
@@ -98,7 +122,7 @@ function toast(message) {
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => {
     el.toast.hidden = true;
-  }, 2400);
+  }, 2800);
 }
 
 function setStatus(kind, label) {
@@ -114,13 +138,19 @@ function setBusy(busy) {
   el.solutionBtn.disabled = busy;
 }
 
-function slugFromHash() {
-  const match = /^#\/lesson\/(.+)$/.exec(location.hash);
-  return match ? decodeURIComponent(match[1]) : null;
+const unitDone = (unit) => unit.lessons.every((slug) => store.completed[slug]);
+const lessonsDone = () => state.lessons.filter((lesson) => store.completed[lesson.slug]).length;
+
+function currentUnitIndex() {
+  const next = state.units.findIndex((unit) => !unitDone(unit));
+  return next === -1 ? state.units.length - 1 : next;
 }
 
-function completionCount() {
-  return state.lessons.filter((lesson) => store.completed[lesson.slug]).length;
+function unitState(index) {
+  const unit = state.units[index];
+  if (unitDone(unit)) return 'done';
+  if (index === currentUnitIndex()) return 'current';
+  return index < currentUnitIndex() ? 'done' : 'locked';
 }
 
 // ---------------------------------------------------------------- boot
@@ -130,36 +160,245 @@ init();
 async function init() {
   bindEvents();
   applyEditorSettings();
-  renderMarkdownFallback();
+  ensureMarked();
+  state.bridge = createBridge({ mode: 'local', store, onEvent: onBridgeEvent });
+  if (state.embed) document.body.classList.add('embed');
 
   let index;
   try {
     const response = await fetch('/content/index.json', { cache: 'no-store' });
     if (!response.ok) throw new Error('HTTP ' + response.status);
     index = await response.json();
-  } catch (error) {
-    el.lessonTitle.textContent = 'The lessons could not be loaded';
-    el.lessonBody.innerHTML =
-      '<p>The lesson index is missing. Run <code>npm run build</code> and reload: the build writes ' +
-      '<code>dist/content/index.json</code> from the markdown files in <code>content/lessons/</code>.</p>';
+  } catch {
+    showBroken(
+      'The lessons could not be loaded',
+      'The lesson index is missing. Run <code>npm run build</code> and reload: the build writes ' +
+        '<code>dist/content/index.json</code> from the markdown files in <code>content/lessons/</code>.'
+    );
     return;
   }
 
   state.course = index.course;
-  state.lessons = index.lessons;
+  state.units = index.units || [];
+  state.lessons = index.lessons || [];
+
   if (!state.lessons.length) {
-    el.lessonTitle.textContent = 'No lessons yet';
-    el.lessonBody.innerHTML =
-      '<p>Add a markdown file to <code>content/lessons/</code> and run <code>npm run build</code>. ' +
-      'The README explains the front matter.</p>';
+    showBroken(
+      'No lessons yet',
+      'Add a markdown file to <code>content/lessons/</code> and run <code>npm run build</code>. ' +
+        'The README explains the front matter.'
+    );
     return;
   }
 
-  renderDrawerMeta();
-  const slug = slugFromHash();
-  await openLesson(slug && state.lessons.some((l) => l.slug === slug) ? slug : state.lessons[0].slug, {
-    updateHash: !slug,
+  document.title = state.course.title + ' · Fallout';
+
+  if (state.embed) {
+    // Embedded in a dashboard panel: no wood, no site chrome. Wait briefly for
+    // the host to hand in its state, then open the lesson it points at.
+    const hostState = await waitForHostState(1800);
+    if (hostState) applyHostState(hostState);
+    const start =
+      (hostState && hostState.currentLesson) ||
+      (state.units[0] && state.units[0].lessons[0]) ||
+      state.lessons[0].slug;
+    openLesson(start);
+    postToHost({ type: 'piko:ready', mode: state.bridge.mode });
+    return;
+  }
+
+  renderWood();
+  route();
+}
+
+// The dashboard owns progress, so it hands it in rather than the player guessing.
+function waitForHostState(timeout) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      resolve(null);
+    }, timeout);
+    function onMessage(event) {
+      const incoming = readHostState(event);
+      if (!incoming) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(incoming);
+    }
+    window.addEventListener('message', onMessage);
   });
+}
+
+function applyHostState(host) {
+  state.host = host;
+  const completed = Array.isArray(host.completedLessons)
+    ? Object.fromEntries(host.completedLessons.map((slug) => [slug, true]))
+    : host.completed || {};
+  store.completed = { ...store.completed, ...completed };
+  if (host.unitSlugs) state.unitSlugs = host.unitSlugs;
+  state.bridge = createBridge({
+    mode: 'piko',
+    store,
+    config: {
+      csrfToken: host.csrfToken,
+      completed,
+      current: host.currentLesson || null,
+      xp: host.xp,
+      level: host.level,
+      streakDays: host.streakDays,
+    },
+    onEvent: onBridgeEvent,
+  });
+}
+
+function onBridgeEvent(event) {
+  if (state.embed) postToHost({ type: 'piko:' + event.type, event });
+}
+
+function showBroken(title, html) {
+  el.wood.hidden = false;
+  el.app.hidden = true;
+  el.woodTitle.textContent = title;
+  el.woodSub.innerHTML = html;
+}
+
+function ensureMarked() {
+  if (window.marked) return;
+  const script = document.createElement('script');
+  script.src = '/vendor/marked.min.js';
+  script.onload = () => {
+    if (state.lesson) renderLesson();
+  };
+  document.head.appendChild(script);
+}
+
+// ---------------------------------------------------------------- routing
+
+function route() {
+  const hash = location.hash;
+  const match = /^#\/lesson\/(.+)$/.exec(hash);
+  if (match) {
+    openLesson(decodeURIComponent(match[1]), { updateHash: false });
+    return;
+  }
+  showWood();
+}
+
+function showWood() {
+  el.app.hidden = true;
+  el.wood.hidden = false;
+  document.title = state.course.title + ' · Fallout';
+  renderWood();
+  history.replaceState(null, '', '#/wood');
+}
+
+function showPlayer() {
+  el.wood.hidden = true;
+  el.app.hidden = false;
+}
+
+// ---------------------------------------------------------------- the wood
+
+function stumpPositions(count) {
+  const spots = [];
+  for (let i = 0; i < count; i++) {
+    const t = count === 1 ? 0 : i / (count - 1);
+    const y = 86 - 56 * t;
+    const x = i % 2 === 0 ? 31 : 68;
+    const scale = 1 - 0.4 * t;
+    spots.push({ x, y, scale });
+  }
+  return spots;
+}
+
+function renderWood() {
+  const units = state.units;
+  const current = currentUnitIndex();
+  const positions = stumpPositions(units.length);
+
+  el.woodTitle.textContent = state.course.title;
+  el.woodSub.textContent = state.course.description || '';
+
+  const doneUnits = units.filter(unitDone).length;
+  el.woodCount.textContent = doneUnits + ' of ' + units.length + ' units done';
+  el.woodFill.style.width = Math.round((doneUnits / Math.max(1, units.length)) * 100) + '%';
+
+  // path through the nodes, starting below the first one
+  const points = positions.map((spot) => ({ x: spot.x, y: spot.y + 1 }));
+  const withLead = [{ x: points[0].x + 4, y: 104 }, ...points];
+  let d = 'M ' + withLead[0].x + ' ' + withLead[0].y;
+  for (let i = 1; i < withLead.length; i++) {
+    const cur = withLead[i];
+    const next = withLead[i + 1];
+    if (!next) {
+      d += ' L ' + cur.x + ' ' + cur.y;
+      break;
+    }
+    d += ' Q ' + cur.x + ' ' + cur.y + ' ' + (cur.x + next.x) / 2 + ' ' + (cur.y + next.y) / 2;
+  }
+  el.woodPath.innerHTML =
+    '<path d="' + d + '" fill="none" stroke="#e7cda6" stroke-width="52" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" opacity="0.95"/>' +
+    '<path d="' + d + '" fill="none" stroke="#d3b389" stroke-width="4" stroke-linecap="round" stroke-dasharray="16 14" vector-effect="non-scaling-stroke" opacity="0.85"/>';
+
+  el.woodGrass.innerHTML = GRASS.map(
+    (blade) =>
+      '<img src="/assets/wood/grass/' + blade.i + '.svg" alt="" style="left:' + blade.x + '%;top:' + blade.y +
+      '%;width:' + blade.w + 'px;transform:translate(-50%,-100%)">'
+  ).join('');
+
+  el.woodStumps.innerHTML = '';
+  units.forEach((unit, index) => {
+    const spot = positions[index];
+    const status = unitState(index);
+    const node = document.createElement('button');
+    node.type = 'button';
+    node.className = 'stump ' + status;
+    node.style.left = spot.x + '%';
+    node.style.top = spot.y + '%';
+    node.style.setProperty('--s', String(spot.scale.toFixed(3)));
+    node.style.zIndex = String(20 - index);
+
+    const art = status === 'current' ? STAR : STUMPS[index % STUMPS.length];
+    const statusLine =
+      status === 'current' ? 'Continue here' : status === 'done' ? 'Done · open again' : 'Locked';
+    node.setAttribute(
+      'aria-label',
+      'Unit ' + unit.position + ': ' + unit.title + (status === 'locked' ? ' (locked)' : '')
+    );
+    node.innerHTML =
+      '<img src="' + art + '" alt="">' +
+      (status === 'current' ? '<span class="stump-flag">Continue here!</span>' : '') +
+      '<span class="stump-tip">' + escapeHtml(unit.title) + '<small>' + statusLine + '</small></span>' +
+      (status === 'done'
+        ? '<span class="stump-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5 11-11"/></svg></span>'
+        : '') +
+      (status === 'locked'
+        ? '<span class="stump-badge lock" aria-hidden="true"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>'
+        : '');
+
+    node.addEventListener('click', () => {
+      if (status === 'locked') {
+        const before = units[index - 1];
+        toast('Locked. Finish "' + (before ? before.title : 'the unit before') + '" first.');
+        return;
+      }
+      openUnit(index);
+    });
+    el.woodStumps.appendChild(node);
+  });
+
+  const activeUnit = units[current];
+  const finished = units.every(unitDone);
+  el.woodContinueLabel.textContent = finished ? 'Start again' : 'Continue';
+  el.woodContinue.disabled = !activeUnit;
+  el.woodContinue.title = activeUnit ? 'Open ' + activeUnit.title : '';
+}
+
+function openUnit(index) {
+  const unit = state.units[index];
+  if (!unit) return;
+  const next = unit.lessons.find((slug) => !store.completed[slug]) || unit.lessons[0];
+  openLesson(next);
 }
 
 // ---------------------------------------------------------------- lessons
@@ -174,9 +413,11 @@ async function openLesson(slug, { updateHash = true } = {}) {
     const response = await fetch('/content/lessons/' + entry.file, { cache: 'no-store' });
     if (!response.ok) throw new Error('HTTP ' + response.status);
     raw = await response.text();
-  } catch (error) {
-    el.lessonTitle.textContent = 'This lesson could not be loaded';
-    el.lessonBody.innerHTML = '<p>The file <code>' + escapeHtml(entry.file) + '</code> is missing from the build.</p>';
+  } catch {
+    showBroken(
+      'This lesson could not be loaded',
+      'The file <code>' + escapeHtml(entry.file) + '</code> is missing from the build.'
+    );
     return;
   }
 
@@ -184,18 +425,24 @@ async function openLesson(slug, { updateHash = true } = {}) {
   state.lesson = { ...parsed.data, body: parsed.body, slug: entry.slug, file: entry.file, number: entry.number };
   state.solutionOpen = false;
 
+  showPlayer();
   if (updateHash) history.replaceState(null, '', '#/lesson/' + encodeURIComponent(entry.slug));
   document.title = state.lesson.title + ' · ' + state.course.title;
 
   renderLesson();
-  renderDrawerList();
   renderProgress();
 }
 
 function renderLesson() {
   const lesson = state.lesson;
+  const unit = state.units.find((entry) => entry.lessons.includes(lesson.slug));
+  const within = unit ? unit.lessons.indexOf(lesson.slug) + 1 : 1;
+  const total = unit ? unit.lessons.length : 1;
 
-  el.crumb.textContent = 'Lesson ' + lesson.number + ' of ' + state.lessons.length;
+  el.crumb.textContent =
+    (unit ? unit.title : 'Lesson') + (total > 1 ? ' · ' + within + ' of ' + total : '') +
+    ' · lesson ' + lesson.number + ' of ' + state.lessons.length;
+
   el.lessonTitle.textContent = lesson.title || 'Untitled lesson';
 
   const heroLine = lesson.hero && lesson.hero.line;
@@ -221,8 +468,9 @@ function renderLesson() {
   el.bookmarkBtn.classList.toggle('on', Boolean(store.bookmarks[lesson.slug]));
   el.bookmarkBtn.setAttribute('aria-pressed', String(Boolean(store.bookmarks[lesson.slug])));
 
-  el.nextBtn.disabled = state.current >= state.lessons.length - 1;
-  el.nextBtn.title = el.nextBtn.disabled ? 'This is the last lesson' : 'Next lesson';
+  const isLast = state.current >= state.lessons.length - 1;
+  el.nextBtn.disabled = isLast;
+  el.nextBtn.title = isLast ? 'This is the last lesson' : 'Next lesson';
 
   setStatus('', '');
   if (state.workerReady) {
@@ -247,21 +495,8 @@ function renderMarkdown(markdown) {
     const cls = 'kbd' + (tone ? ' ' + tone : '');
     return '<span class="' + cls + '">' + escapeHtml(label) + '</span>';
   });
-  if (window.marked) {
-    return window.marked.parse(withChips, { gfm: true, breaks: false });
-  }
+  if (window.marked) return window.marked.parse(withChips, { gfm: true, breaks: false });
   return '<pre>' + escapeHtml(withChips) + '</pre>';
-}
-
-function renderMarkdownFallback() {
-  if (!window.marked) {
-    const script = document.createElement('script');
-    script.src = '/vendor/marked.min.js';
-    script.onload = () => {
-      if (state.lesson) renderLesson();
-    };
-    document.head.appendChild(script);
-  }
 }
 
 // ---------------------------------------------------------------- editor
@@ -418,7 +653,6 @@ async function runLesson(mode) {
   showHint(mode === 'submit' ? 'Running your code, then the lesson checks.' : 'Running…');
   ensureWorker();
 
-  // wait for a booting worker
   const started = Date.now();
   while (!state.workerReady) {
     if (Date.now() - started > 60000) {
@@ -437,7 +671,70 @@ async function runLesson(mode) {
   );
 
   setBusy(false);
-  renderResult(result, mode);
+  const outcome = renderResult(result, mode);
+  if (mode === 'submit' && outcome.passed) await finishLesson(code);
+}
+
+// A pass is not progress until the owner of progress says so. In the demo that
+// owner is this browser; embedded in piko it is piko's own routes.
+async function finishLesson(code) {
+  const lesson = state.lesson;
+  const unit = state.units.find((entry) => entry.lessons.includes(lesson.slug));
+
+  if (state.bridge.canJudge && lesson.problem) {
+    setStatus('wait', 'sending to piko');
+    const verdict = await state.bridge.submitCode({ problemSlug: lesson.problem, source: code });
+    appendVerdict(verdict);
+    if (!verdict.ok) {
+      setStatus('fail', 'judge did not accept');
+      return;
+    }
+  }
+
+  const wasDone = state.units.every(unitDone);
+  const outcome = await state.bridge.completeLesson({
+    trackSlug: lesson.track || (state.course && state.course.track) || null,
+    unitSlug: (unit && unit.slug) || null,
+    lessonSlug: lesson.slug,
+  });
+
+  if (!outcome.ok) {
+    setStatus('fail', 'not recorded');
+    appendVerdict({
+      ok: false,
+      reason:
+        outcome.reason === 'missing-ids'
+          ? 'piko needs a track slug and a unit slug to record this lesson. Add "track:" to content/course.json and a unitTitle to the lesson.'
+          : outcome.reason || 'progress was not recorded',
+    });
+    return;
+  }
+
+  store.completed[lesson.slug] = true;
+  store.submitted[lesson.slug] = true;
+  saveStore();
+  el.submitLabel.textContent = 'Resubmit';
+  renderProgress();
+
+  const unitJustFinished = unit && unitDone(unit) && !wasDone;
+  toast(
+    outcome.source === 'piko'
+      ? 'Recorded by piko. XP, the streak and the submissions page are piko\'s own records.'
+      : unitJustFinished
+        ? 'Unit done. Back to the wood for the next stump.'
+        : 'Lesson passed'
+  );
+}
+
+function appendVerdict(verdict) {
+  const line = verdict.ok
+    ? '\n<span class="out-ok">piko judge: accepted' +
+      (verdict.submissionId ? ' \u00b7 submission ' + escapeHtml(String(verdict.submissionId)) : '') +
+      '</span>'
+    : '\n<span class="out-err">piko judge: not accepted \u00b7 ' +
+      escapeHtml(String(verdict.reason || verdict.verdict || 'unknown')) +
+      '</span>';
+  el.outputBody.innerHTML += line;
 }
 
 function normalizeChecks(checks) {
@@ -469,16 +766,9 @@ function renderResult(result, mode) {
 
     for (const check of result.checks) {
       chunks.push(
-        '<span class="out-check ' +
-          (check.pass ? 'pass' : 'fail') +
-          '"><span class="mark">' +
-          (check.pass ? '✓' : '✗') +
-          ' ' +
-          escapeHtml(check.name) +
-          '</span>' +
-          (check.message
-            ? '\n<span class="detail">' + escapeHtml(indent(check.message)) + '</span>'
-            : '') +
+        '<span class="out-check ' + (check.pass ? 'pass' : 'fail') +
+          '"><span class="mark">' + (check.pass ? '✓' : '✗') + ' ' + escapeHtml(check.name) + '</span>' +
+          (check.message ? '\n<span class="detail">' + escapeHtml(indent(check.message)) + '</span>' : '') +
           '</span>'
       );
     }
@@ -487,15 +777,7 @@ function renderResult(result, mode) {
 
     setStatus(allPass ? 'pass' : 'fail', allPass ? 'passed' : 'not yet');
 
-    if (allPass) {
-      store.completed[state.lesson.slug] = true;
-      store.submitted[state.lesson.slug] = true;
-      saveStore();
-      el.submitLabel.textContent = 'Resubmit';
-      renderProgress();
-      renderDrawerList();
-      toast('Lesson passed');
-    } else {
+    if (!allPass) {
       store.submitted[state.lesson.slug] = true;
       saveStore();
       el.submitLabel.textContent = 'Resubmit';
@@ -506,11 +788,11 @@ function renderResult(result, mode) {
 
   if (result.stdout) chunks.push(result.stdout.replace(/\s+$/, ''));
   if (result.error) chunks.push('<span class="out-err">' + escapeHtml(result.error) + '</span>');
-
   if (!chunks.length) chunks.push('<span class="out-dim">No output. The code ran without printing anything.</span>');
 
   el.outputBody.innerHTML = chunks.join('\n');
   el.outputBody.scrollTop = 0;
+  return { passed: mode === 'submit' && result.checks ? result.checks.every((check) => check.pass) && !result.error : false };
 }
 
 const indent = (text) =>
@@ -556,58 +838,13 @@ function showSolution() {
 
 function renderProgress() {
   const total = state.lessons.length || 1;
-  const done = completionCount();
-  const percent = Math.round((done / total) * 100);
+  const percent = Math.round((lessonsDone() / total) * 100);
   el.progressFill.style.width = percent + '%';
   el.progress.setAttribute('aria-valuenow', String(percent));
-  el.drawerDone.textContent = String(done);
-  el.drawerTotal.textContent = String(total);
-}
-
-function renderDrawerMeta() {
-  el.drawerCourse.textContent = state.course.title;
-  el.drawerSub.textContent = state.course.description || '';
-}
-
-function renderDrawerList() {
-  el.drawerList.innerHTML = '';
-  state.lessons.forEach((lesson, index) => {
-    const item = document.createElement('li');
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className =
-      'drawer-item' +
-      (index === state.current ? ' current' : '') +
-      (store.completed[lesson.slug] ? ' done' : '');
-    button.innerHTML =
-      '<span class="drawer-num">' +
-      (store.completed[lesson.slug] ? '✓' : String(lesson.number)) +
-      '</span><span class="drawer-title">' +
-      escapeHtml(lesson.title) +
-      '</span>';
-    button.addEventListener('click', () => {
-      closeDrawer();
-      openLesson(lesson.slug);
-    });
-    item.appendChild(button);
-    el.drawerList.appendChild(item);
-  });
-}
-
-function openDrawer() {
-  renderDrawerList();
-  el.drawer.hidden = false;
-  el.drawerScrim.hidden = false;
-}
-
-function closeDrawer() {
-  el.drawer.hidden = true;
-  el.drawerScrim.hidden = true;
 }
 
 function setLayout(layout) {
-  const classes = ['layout-lesson', 'layout-code'];
-  el.app.classList.remove(...classes);
+  el.app.classList.remove('layout-lesson', 'layout-code');
   if (layout === 'lesson') el.app.classList.add('layout-lesson');
   if (layout === 'code') el.app.classList.add('layout-code');
   el.layoutBtn.classList.toggle('on', layout !== 'split');
@@ -659,6 +896,9 @@ function bindEvents() {
     openLesson(state.lessons[state.current + 1].slug);
   });
 
+  el.woodBtn.addEventListener('click', showWood);
+  el.woodContinue.addEventListener('click', () => openUnit(currentUnitIndex()));
+
   el.bookmarkBtn.addEventListener('click', () => {
     if (!state.lesson) return;
     const slug = state.lesson.slug;
@@ -701,13 +941,17 @@ function bindEvents() {
     setLayout(state.layout === 'lesson' ? 'split' : 'lesson');
   });
 
-  el.menuBtn.addEventListener('click', openDrawer);
-  el.drawerScrim.addEventListener('click', closeDrawer);
-
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
-      closeDrawer();
-      if (!el.gearMenu.hidden) el.gearMenu.hidden = true;
+      if (!el.gearMenu.hidden) {
+        el.gearMenu.hidden = true;
+        return;
+      }
+      if (state.embed) {
+        postToHost({ type: 'piko:close' });
+        return;
+      }
+      if (!el.app.hidden) showWood();
       return;
     }
     const mod = event.metaKey || event.ctrlKey;
@@ -737,9 +981,8 @@ function bindEvents() {
     }
   });
 
-  window.addEventListener('hashchange', () => {
-    const slug = slugFromHash();
-    if (slug && state.lesson && slug === state.lesson.slug) return;
-    if (slug) openLesson(slug, { updateHash: false });
+  window.addEventListener('hashchange', route);
+  window.addEventListener('resize', () => {
+    if (!el.wood.hidden) renderWood();
   });
 }
